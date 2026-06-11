@@ -12,8 +12,9 @@ This guide walks you through building a React frontend for the `sameoldnick/lara
 8. [Destinations Tab](#destinations-tab)
 9. [Schedules Tab](#schedules-tab)
 10. [Real-Time Features](#real-time-features)
-11. [Hooks](#hooks)
-12. [Shared Components](#shared-components)
+11. [Adding Filtering & Pagination](#adding-filtering-pagination)
+12. [Hooks](#hooks)
+13. [Shared Components](#shared-components)
 
 ---
 
@@ -50,12 +51,12 @@ The package registers these routes under a configurable prefix (default: `/backu
 
 | Method   | URI                                       | Name                               | Purpose                           |
 | -------- | ----------------------------------------- | ---------------------------------- | --------------------------------- |
-| `GET`    | `/backups`                                | `backup.backups.index`             | List backups (paginated)          |
+| `GET`    | `/backups`                                | `backup.backups.index`             | List all backups                  |
 | `GET`    | `/backups/{backup}/download`              | `backup.backups.download`          | Generate signed download link     |
 | `POST`   | `/perform`                                | `backup.perform.initialize`        | Initialize a backup run           |
 | `POST`   | `/perform/start`                          | `backup.perform.start`             | Start the backup (signed)         |
 | `GET`    | `/perform/{type}/{uuid}`                  | `backup.perform.show`              | Show the backup terminal (signed) |
-| `GET`    | `/destinations`                           | `backup.destinations.index`        | List destinations (paginated)     |
+| `GET`    | `/destinations`                           | `backup.destinations.index`        | List all destinations             |
 | `GET`    | `/destinations/create`                    | `backup.destinations.create`       | Create destination form           |
 | `POST`   | `/destinations`                           | `backup.destinations.store`        | Store new destination             |
 | `GET`    | `/destinations/{destination}`             | `backup.destinations.show`         | Show/edit destination             |
@@ -89,7 +90,7 @@ return [
             'as' => 'backup.',
         ],
         'management' => [
-            'middleware' => ['auth', 'can:manage-backups'],
+            'middleware' => ['auth'],
         ],
         'download' => [
             'middleware' => ['signed'],
@@ -97,6 +98,8 @@ return [
     ],
 ];
 ```
+
+You can add additional middleware (e.g. `can:manage-backups`) by extending the `management.middleware` array.
 
 ---
 
@@ -130,23 +133,16 @@ class BackupsUiResponder implements Contract
 {
     public function renderBackupsList(BackupsListViewData $data)
     {
-        $request = request();
-
         return Inertia::render('admin/backup-manager/index', [
             'tab' => 'backups',
             'action' => 'list',
-            'backups' => $data->backups->paginate(
-                $request->query('per_page', 15)
-            )->appends($request->query()),
-            'filters' => [
-                'status' => $request->query('status', 'all'),
-                'search' => $request->query('search', ''),
-                'show' => $request->query('per_page', '15'),
-            ],
+            'backups' => $data->backups,
         ]);
     }
 }
 ```
+
+> **Pagination**: If you have a large number of backups, call `->paginate()` on the collection in the responder and update the front-end to use Inertia's paginator props. The examples here pass the full collection for simplicity.
 
 ### 2. `PerformBackupUiResponder`
 
@@ -167,8 +163,7 @@ interface PerformBackupUiResponder
 public function renderPerformBackup(PerformBackupViewData $data)
 {
     if (! $data->lease) {
-        toast(__('The backup job was not found.'), 'error');
-        return back();
+        return back()->with('error', 'The backup job was not found.');
     }
 
     $startUrl = url()->temporarySignedRoute('backup.perform.start',
@@ -255,10 +250,7 @@ public function renderBackupDestinationsList(BackupDestinationsListViewData $dat
     return Inertia::render('admin/backup-manager/index', [
         'tab' => 'destinations',
         'action' => 'list',
-        'destinations' => $data->backupDestinations->paginate(
-            request()->query('perPage', 10),
-            request()->query('page', 1)
-        ),
+        'destinations' => $data->backupDestinations,
     ]);
 }
 
@@ -331,114 +323,115 @@ Define these types to match the data your responders send:
 ```typescript
 // types.d.ts
 
-export type TabValue = 'backups' | 'destinations' | 'schedules';
+export type TabValue = "backups" | "destinations" | "schedules";
 
 // ===== Backup Types =====
 
 export type BackupStatus =
-    | 'successful'
-    | 'failed'
-    | 'file_not_found'
-    | 'deleted';
+  | "successful"
+  | "failed"
+  | "file_not_found"
+  | "deleted";
 
 export interface FileMeta {
-    size: number;
-    last_modified: string;
-    mime_type: string;
+  size: number;
+  last_modified: string;
+  mime_type: string;
 }
 
 export interface File {
-    id: string;
-    name: string;
-    meta: FileMeta;
-    file_exists: boolean;
-    created_at: string;
-    updated_at: string | null;
+  id: string;
+  name: string;
+  meta: FileMeta;
+  file_exists: boolean;
+  created_at: string;
+  updated_at: string | null;
 }
 
 export interface Backup {
-    uuid: string;
-    status: BackupStatus;
-    error_message?: string;
-    created_at: string;
-    updated_at: string | null;
-    deleted_at: string | null;
-    file: File | null;
+  uuid: string;
+  status: BackupStatus;
+  error_message?: string;
+  created_at: string;
+  updated_at: string | null;
+  deleted_at: string | null;
+  file: File | null;
 }
 
 // ===== Destination Types =====
 
 export interface BackupDestination {
-    id: number;
-    is_active: boolean;
-    name: string;
-    type: 'local' | 'ftp' | 'sftp';
-    root?: string;
-    host?: string;
-    port?: number;
-    auth_type: 'password' | 'key';
-    username?: string;
+  id: number;
+  is_active: boolean;
+  name: string;
+  type: "local" | "ftp" | "sftp";
+  root?: string;
+  host?: string;
+  port?: number;
+  auth_type: "password" | "key";
+  username?: string;
 }
 
 // ===== Schedule Types =====
 
 export interface ScheduleShared {
-    id: number;
-    name: string;
-    cron_expression: string;
-    next_run: string | null;
-    is_active: boolean;
-    created_at: string;
-    updated_at: string | null;
+  id: number;
+  name: string;
+  cron_expression: string;
+  next_run: string | null;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string | null;
 }
 
 export interface BackupSchedule extends ScheduleShared {
-    type: 'only_files' | 'only_databases' | 'full';
-    destination_ids?: number[];
-    filesystem_configurations?: BackupDestination[];
+  type: BackupType;
+  destination_ids?: number[];
+  filesystem_configurations?: BackupDestination[];
 }
 
 export type CleanupSchedule = ScheduleShared;
 
-// ===== Page Props =====
-
-export type BackupManagerPageProps = {
-    tab: TabValue;
-};
-
-export type Filters = {
-    status: string;
-    search: string;
-    show: string;
-};
-
 // Backups page props use discriminated union on `action`:
 export type BackupBackupsPageProps =
-    | { action: 'list'; backups: PaginateResponse<Backup>; filters: Filters }
-    | { action: 'list'; backups: undefined; performing_backup: PerformingBackup }
-    | { action: 'show'; backup: Backup };
+  | { action: "list"; backups: Backup[] }
+  | { action: "list"; backups: undefined; performing_backup: PerformingBackup }
+  | { action: "show"; backup: Backup };
 
 export interface PerformingBackup {
-    uuid: string;
-    type: BackupType;
-    start_url: string;
+  uuid: string;
+  type: BackupType;
+  start_url: string;
 }
 
-export type BackupType = 'full' | 'database' | 'files';
+export type BackupType = "full" | "files" | "databases";
 
 // Destinations page props:
 export type BackupDestinationsPageProps =
-    | { action: 'list'; destinations: PaginateResponse<BackupDestination> }
-    | { action: 'create' }
-    | { action: 'edit'; destination: BackupDestination; enabled: boolean; testUuid?: string };
+  | { action: "list"; destinations: BackupDestination[] }
+  | { action: "create" }
+  | {
+      action: "edit";
+      destination: BackupDestination;
+      enabled: boolean;
+      testUuid?: string;
+    };
 
 // Schedules page props:
 export type BackupSchedulesPageProps =
-    | { action: 'list'; backupSchedules: BackupSchedule[]; cleanupSchedules: CleanupSchedule[] }
-    | { action: 'create:backup'; destinations: BackupDestination[] }
-    | { action: 'create:cleanup' }
-    | { action: 'edit:backup'; schedule: BackupSchedule; destinations: BackupDestination[] }
-    | { action: 'edit:cleanup'; schedule: CleanupSchedule };
+  | {
+      action: "list";
+      backupSchedules: BackupSchedule[];
+      cleanupSchedules: CleanupSchedule[];
+    }
+  | { action: "create:backup"; destinations: BackupDestination[] }
+  | { action: "create:cleanup" }
+  | {
+      action: "edit:backup";
+      schedule: BackupSchedule;
+      destinations: BackupDestination[];
+    }
+  | { action: "edit:cleanup"; schedule: CleanupSchedule };
 ```
 
 ---
@@ -529,153 +522,120 @@ resources/js/pages/admin/backup-manager/
 
 ## Main Page: Tabbed Layout
 
-The entry point is a single Inertia page that uses the `tab` prop to determine which tab content to render. All responders render the same page component with different props.
+The entry point is a single Inertia page that uses the `tab` prop to determine which tab content to render. All responders render the same page component with different props. Use Inertia's `usePage` hook to read the shared props.
 
 ```tsx
 // index.tsx
-import { Head, router } from '@inertiajs/react';
-import { Link } from '@inertiajs/react';
-import { Bell, ChevronRight } from 'lucide-react';
-import {
-    Breadcrumb,
-    BreadcrumbItem,
-    BreadcrumbLink,
-    BreadcrumbList,
-    BreadcrumbPage,
-    BreadcrumbSeparator,
-} from '@/components/ui/breadcrumb';
-import { Card } from '@/components/ui/card';
-import {
-    Tabs,
-    TabsContent,
-    UnderlineTabsList,
-    UnderlineTabsTrigger,
-} from '@/components/ui/tabs';
-import { usePagePropsContext } from '@/contexts/usePagePropsContext';
-import { providesPage } from '@/hoc/providesPage';
-import AppLayout from '@/layouts/app-layout';
-import BackupsTab from './tabs/backups';
-import DestinationsTab from './tabs/destinations';
-import SchedulesTab from './tabs/schedules';
-import type { BackupManagerPageProps } from './types';
+import { Head, Link, router, usePage } from "@inertiajs/react";
+import { Bell, ChevronRight } from "lucide-react";
+import { Card } from "@/components/ui/card";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import BackupsTab from "./tabs/backups";
+import DestinationsTab from "./tabs/destinations";
+import SchedulesTab from "./tabs/schedules";
+import type { TabValue } from "./types";
 
-const tabRoutes = [
-    {
-        value: 'backups',
-        route: () => route('backup.backups.index'),
-        label: 'Backups',
-    },
-    {
-        value: 'destinations',
-        route: () => route('backup.destinations.index'),
-        label: 'Destinations',
-    },
-    {
-        value: 'schedules',
-        route: () => route('backup.schedules.index'),
-        label: 'Schedules',
-    },
+const tabRoutes: { value: TabValue; route: () => string; label: string }[] = [
+  {
+    value: "backups",
+    route: () => route("backup.backups.index"),
+    label: "Backups",
+  },
+  {
+    value: "destinations",
+    route: () => route("backup.destinations.index"),
+    label: "Destinations",
+  },
+  {
+    value: "schedules",
+    route: () => route("backup.schedules.index"),
+    label: "Schedules",
+  },
 ];
 
-const BackupManager = providesPage(
-    () => {
-        const { pageProps: { tab } } = usePagePropsContext<BackupManagerPageProps>();
+const BackupManager: React.FC = () => {
+  const { tab } = usePage<{ tab: TabValue }>().props;
 
-        const handleTabChange = (value: string) => {
-            const tabRoute = tabRoutes.find((r) => r.value === value)?.route;
-            router.get(
-                tabRoute ? tabRoute() : route('backup.backups.index'),
-                {},
-                { preserveState: true, preserveScroll: true, replace: true },
-            );
-        };
+  const handleTabChange = (value: string) => {
+    const tabRoute = tabRoutes.find((r) => r.value === value)?.route;
+    router.get(
+      tabRoute ? tabRoute() : route("backup.backups.index"),
+      {},
+      { preserveState: true, preserveScroll: true, replace: true },
+    );
+  };
 
-        return (
-            <>
-                <Head title="Backup Manager" />
+  return (
+    <>
+      <Head title="Backup Manager" />
 
-                <Breadcrumb>
-                    <BreadcrumbList>
-                        <BreadcrumbItem>
-                            <BreadcrumbLink asChild>
-                                <Link href={route('dashboard')}>Dashboard</Link>
-                            </BreadcrumbLink>
-                        </BreadcrumbItem>
-                        <BreadcrumbSeparator>
-                            <ChevronRight className="size-4" />
-                        </BreadcrumbSeparator>
-                        <BreadcrumbItem isLast>
-                            <BreadcrumbPage>Backup Manager</BreadcrumbPage>
-                        </BreadcrumbItem>
-                    </BreadcrumbList>
-                </Breadcrumb>
-
-                <div className="flex min-h-[calc(100vh-212px)] flex-col gap-4">
-                    <div className="grid grid-cols-1 gap-4">
-                        <Card>
-                            <Tabs
-                                defaultValue={tab || 'backups'}
-                                value={tab}
-                                onValueChange={handleTabChange}
-                            >
-                                <UnderlineTabsList>
-                                    <UnderlineTabsTrigger value="backups">
-                                        <Bell className="h-5 w-5 ltr:mr-2 rtl:ml-2" />
-                                        Backups
-                                    </UnderlineTabsTrigger>
-                                    <UnderlineTabsTrigger value="destinations">
-                                        <Bell className="h-5 w-5 ltr:mr-2 rtl:ml-2" />
-                                        Destinations
-                                    </UnderlineTabsTrigger>
-                                    <UnderlineTabsTrigger value="schedules">
-                                        <Bell className="h-5 w-5 ltr:mr-2 rtl:ml-2" />
-                                        Schedules
-                                    </UnderlineTabsTrigger>
-                                </UnderlineTabsList>
-                                <TabsContent value="backups">
-                                    <BackupsTab />
-                                </TabsContent>
-                                <TabsContent value="destinations">
-                                    <DestinationsTab />
-                                </TabsContent>
-                                <TabsContent value="schedules">
-                                    <SchedulesTab />
-                                </TabsContent>
-                            </Tabs>
-                        </Card>
-                    </div>
-                </div>
-            </>
-        );
-    },
-    { layout: AppLayout },
-);
+      <div className="flex flex-col gap-4">
+        <Card>
+          <Tabs
+            defaultValue={tab || "backups"}
+            value={tab}
+            onValueChange={handleTabChange}
+          >
+            <TabsList>
+              <TabsTrigger value="backups">
+                <Bell className="h-5 w-5 ltr:mr-2 rtl:ml-2" />
+                Backups
+              </TabsTrigger>
+              <TabsTrigger value="destinations">
+                <Bell className="h-5 w-5 ltr:mr-2 rtl:ml-2" />
+                Destinations
+              </TabsTrigger>
+              <TabsTrigger value="schedules">
+                <Bell className="h-5 w-5 ltr:mr-2 rtl:ml-2" />
+                Schedules
+              </TabsTrigger>
+            </TabsList>
+            <TabsContent value="backups">
+              <BackupsTab />
+            </TabsContent>
+            <TabsContent value="destinations">
+              <DestinationsTab />
+            </TabsContent>
+            <TabsContent value="schedules">
+              <SchedulesTab />
+            </TabsContent>
+          </Tabs>
+        </Card>
+      </div>
+    </>
+  );
+};
 
 export default BackupManager;
 ```
+
+Wrap this page in your application layout using Inertia's standard pattern — either via a layout file or by wrapping the component in your own layout component. Inertia resolves the layout based on your `HandleInertiaRequests` middleware or the `Inertia::render()` call.
 
 Each tab is a **dispatcher component** that reads the `action` prop and renders the appropriate sub-component.
 
 ### Tab Dispatcher Pattern
 
+Each tab reads the `action` prop from Inertia's shared page props and renders the appropriate sub-component:
+
 ```tsx
 // tabs/destinations.tsx
-import { usePagePropsContext } from '@/contexts/usePagePropsContext';
-import CreateDestinationContainer from '../components/destinations/actions/create/container';
-import EditDestinationContainer from '../components/destinations/actions/edit/container';
-import DestinationsListContainer from '../components/destinations/actions/list/container';
-import type { BackupDestinationsPageProps } from '../types';
+import { usePage } from "@inertiajs/react";
+import CreateDestinationContainer from "../components/destinations/actions/create/container";
+import EditDestinationContainer from "../components/destinations/actions/edit/container";
+import DestinationsListContainer from "../components/destinations/actions/list/container";
+import type { BackupDestinationsPageProps } from "../types";
 
 const DestinationsTab: React.FC = () => {
-    const { pageProps: { action } } = usePagePropsContext<BackupDestinationsPageProps>();
+  const { props } = usePage<BackupDestinationsPageProps>();
+  const { action } = props;
 
-    return (
-        <>
-            {action === 'list' && <DestinationsListContainer />}
-            {action === 'create' && <CreateDestinationContainer />}
-            {action === 'edit' && <EditDestinationContainer />}
-        </>
-    );
+  return (
+    <>
+      {action === "list" && <DestinationsListContainer />}
+      {action === "create" && <CreateDestinationContainer />}
+      {action === "edit" && <EditDestinationContainer />}
+    </>
+  );
 };
 ```
 
@@ -687,7 +647,7 @@ The Backups tab has three sub-views driven by the `action` prop and the presence
 
 | Condition                                         | Rendered Component                            |
 | ------------------------------------------------- | --------------------------------------------- |
-| `action === 'list'` + `backups` defined           | Backup list table with filters and pagination |
+| `action === 'list'` + `backups` defined           | Backup list table with filters                |
 | `action === 'list'` + `performing_backup` defined | Backup list with the backup-in-progress modal |
 | `action === 'show'`                               | Backup detail modal                           |
 
@@ -695,7 +655,7 @@ The Backups tab has three sub-views driven by the `action` prop and the presence
 
 This is the most complex component. It handles:
 
-- Paginated backup data via `usePagination`
+- Backup data from the server
 - Filtering by status (All, Successful, Failed, Deleted)
 - Text search with debounced Inertia reload
 - "Perform Backup" dropdown to trigger backup runs
@@ -704,20 +664,20 @@ This is the most complex component. It handles:
 ```tsx
 // Key flow for performing a backup:
 const showConfirmModal = useCallback((type: BackupType) => {
-    setBackupStep({ step: 'confirm', type });
+  setBackupStep({ step: "confirm", type });
 }, []);
 
 const handleRunClick = useCallback(async (type: BackupType) => {
-    try {
-        router.post(
-            route('backup.perform.initialize'),
-            { type },
-            { preserveState: true },
-        );
-    } catch {
-        setBackupStep(undefined);
-        toast({ toast_type: 'error', message: 'Failed to start backup.' });
-    }
+  try {
+    router.post(
+      route("backup.perform.initialize"),
+      { type },
+      { preserveState: true },
+    );
+  } catch {
+    setBackupStep(undefined);
+    console.error("Failed to start backup.");
+  }
 }, []);
 ```
 
@@ -733,32 +693,28 @@ When `performingBackup` is present, a modal opens showing the backup in progress
 ```tsx
 // components/backups/run/modal.tsx
 <Dialog open={isOpen} onOpenChange={handleRunModalOpenChange}>
-    <DialogContent
-        className="sm:max-w-4xl"
-        closeable={false}
-        onInteractOutside={(e) => e.preventDefault()}
-        onEscapeKeyDown={(e) => e.preventDefault()}
-    >
-        <DialogHeader>
-            <DialogTitle>{backupTypeLabels[type]}</DialogTitle>
-            <DialogDescription>
-                Running a backup may take a while. Monitor progress in
-                real-time through the terminal below.
-            </DialogDescription>
-        </DialogHeader>
+  <DialogContent
+    className="sm:max-w-4xl"
+    closeable={false}
+    onInteractOutside={(e) => e.preventDefault()}
+    onEscapeKeyDown={(e) => e.preventDefault()}
+  >
+    <DialogHeader>
+      <DialogTitle>{backupTypeLabels[type]}</DialogTitle>
+      <DialogDescription>
+        Running a backup may take a while. Monitor progress in real-time through
+        the terminal below.
+      </DialogDescription>
+    </DialogHeader>
 
-        <BackupRunTerminal
-            uuid={uuid}
-            type={type}
-            startUrl={startUrl}
-        />
+    <BackupRunTerminal uuid={uuid} type={type} startUrl={startUrl} />
 
-        <DialogFooter>
-            <Button variant="outline" onClick={handleRequestClose}>
-                Close
-            </Button>
-        </DialogFooter>
-    </DialogContent>
+    <DialogFooter>
+      <Button variant="outline" onClick={handleRequestClose}>
+        Close
+      </Button>
+    </DialogFooter>
+  </DialogContent>
 </Dialog>
 ```
 
@@ -774,11 +730,11 @@ Shows full metadata for a backup record: UUID, timestamps, file info (name, size
 
 The Destinations tab has three sub-views:
 
-| `action` | Rendered Component                                            |
-| -------- | ------------------------------------------------------------- |
-| `list`   | Destination list table with pagination, search, status filter |
-| `create` | Create destination form                                       |
-| `edit`   | Edit destination form (+ test connection modal)               |
+| `action` | Rendered Component                                   |
+| -------- | ---------------------------------------------------- |
+| `list`   | Destination list table with search and status filter |
+| `create` | Create destination form                              |
+| `edit`   | Edit destination form (+ test connection modal)      |
 
 ### Destination Form
 
@@ -792,26 +748,32 @@ The form supports three storage types via Zod validation:
 
 ```typescript
 // Validation schema (Zod):
-export const destinationBaseObject = z.object({
+export const destinationBaseObject = z
+  .object({
     enabled: z.boolean(),
     name: z.string().min(1).max(255),
-    type: z.enum(['local', 'ftp', 'sftp']),
+    type: z.enum(["local", "ftp", "sftp"]),
     host: z.string().optional(),
     port: z.number().optional(),
-    auth_type: z.enum(['password', 'key']).optional(),
+    auth_type: z.enum(["password", "key"]).optional(),
     root: z.string().optional(),
     username: z.string().optional(),
     password: z.string().optional(),
     confirm_password: z.string().optional(),
     private_key: z.string().optional(),
     passphrase: z.string().optional(),
-}).superRefine((data, ctx) => {
+  })
+  .superRefine((data, ctx) => {
     // Conditional validation based on type
-    if (data.type === 'local' && !data.root) {
-        ctx.addIssue({ code: 'custom', message: 'Root path required', path: ['root'] });
+    if (data.type === "local" && !data.root) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Root path required",
+        path: ["root"],
+      });
     }
     // ... etc
-});
+  });
 ```
 
 ### Connection Testing
@@ -875,9 +837,9 @@ The backup run and destination test features use Laravel Reverb for real-time co
 4. Frontend renders the `BackupRunModal` with the signed `start_url`
 5. Frontend POSTs to `start_url` to begin the backup
 6. Backend broadcasts on channel `backups.{uuid}`:
-    - `.job-status` — `pending` → `started` → `completed` / `failed`
-    - `.process-status` — `begin` → `complete`
-    - `.process-output` — streaming terminal output lines
+   - `.job-status` — `pending` → `started` → `completed` / `failed`
+   - `.process-status` — `begin` → `complete`
+   - `.process-output` — streaming terminal output lines
 7. Frontend renders output in xterm.js terminal
 
 ### Channel Events
@@ -898,8 +860,8 @@ The backup run and destination test features use Laravel Reverb for real-time co
 
 ```typescript
 {
-    date_time: string;
-    status: 'begin' | 'complete';
+  date_time: string;
+  status: "begin" | "complete";
 }
 ```
 
@@ -907,9 +869,9 @@ The backup run and destination test features use Laravel Reverb for real-time co
 
 ```typescript
 {
-    date_time: string;
-    message: string;     // A line of terminal output
-    newline: boolean;    // Whether a newline follows
+  date_time: string;
+  message: string; // A line of terminal output
+  newline: boolean; // Whether a newline follows
 }
 ```
 
@@ -923,35 +885,41 @@ Listens for job status updates on a WebSocket channel.
 
 ```typescript
 // hooks/use-job.ts
-import { useEcho } from '@laravel/echo-react';
-import { useCallback, useState } from 'react';
+import { useEcho } from "@laravel/echo-react";
+import { useCallback, useState } from "react";
 
-export type JobStatus = 'pending' | 'started' | 'completed' | 'failed';
+export type JobStatus = "pending" | "started" | "completed" | "failed";
 
 export interface UseJobOptions {
-    channel: string;  // e.g., "backups.{uuid}"
+  channel: string; // e.g., "backups.{uuid}"
 }
 
 const useJob = ({ channel }: UseJobOptions) => {
-    const [jobStatus, setJobStatus] = useState<JobStatus>('pending');
-    const [jobStartedAt, setJobStartedAt] = useState<Date | null>(null);
-    const [jobFinishedAt, setJobFinishedAt] = useState<Date | null>(null);
-    const [jobLiveStartedAt, setJobLiveStartedAt] = useState<Date | null>(null);
+  const [jobStatus, setJobStatus] = useState<JobStatus>("pending");
+  const [jobStartedAt, setJobStartedAt] = useState<Date | null>(null);
+  const [jobFinishedAt, setJobFinishedAt] = useState<Date | null>(null);
+  const [jobLiveStartedAt, setJobLiveStartedAt] = useState<Date | null>(null);
 
-    const jobStatusSubscription = useEcho(
-        channel,
-        '.job-status',
-        (e: { date_time: string; status: JobStatus }) => {
-            setJobStatus(e.status);
-            // Track timing...
-        },
-    );
+  const jobStatusSubscription = useEcho(
+    channel,
+    ".job-status",
+    (e: { date_time: string; status: JobStatus }) => {
+      setJobStatus(e.status);
+      // Track timing...
+    },
+  );
 
-    const unsubscribe = useCallback(() => {
-        jobStatusSubscription.leave();
-    }, [jobStatusSubscription]);
+  const unsubscribe = useCallback(() => {
+    jobStatusSubscription.leave();
+  }, [jobStatusSubscription]);
 
-    return { jobStatus, jobStartedAt, jobFinishedAt, jobLiveStartedAt, unsubscribe };
+  return {
+    jobStatus,
+    jobStartedAt,
+    jobFinishedAt,
+    jobLiveStartedAt,
+    unsubscribe,
+  };
 };
 ```
 
@@ -962,30 +930,32 @@ Listens for process status and streaming output.
 ```typescript
 // hooks/use-process.ts
 export interface UseProcessOptions {
-    channel: string;
-    onProcessOutput?: (output: string, newline: boolean) => void;
+  channel: string;
+  onProcessOutput?: (output: string, newline: boolean) => void;
 }
 
 const useProcess = ({ channel, onProcessOutput }: UseProcessOptions) => {
-    const [processStatus, setProcessStatus] = useState<'idle' | 'begin' | 'complete'>('idle');
+  const [processStatus, setProcessStatus] = useState<
+    "idle" | "begin" | "complete"
+  >("idle");
 
-    const processStatusSubscription = useEcho(
-        channel,
-        '.process-status',
-        (e: { date_time: string; status: 'begin' | 'complete' }) => {
-            setProcessStatus(e.status);
-        },
-    );
+  const processStatusSubscription = useEcho(
+    channel,
+    ".process-status",
+    (e: { date_time: string; status: "begin" | "complete" }) => {
+      setProcessStatus(e.status);
+    },
+  );
 
-    const processOutputSubscription = useEcho(
-        channel,
-        '.process-output',
-        (e: { date_time: string; message: string; newline: boolean }) => {
-            onProcessOutput?.(e.message, e.newline);
-        },
-    );
+  const processOutputSubscription = useEcho(
+    channel,
+    ".process-output",
+    (e: { date_time: string; message: string; newline: boolean }) => {
+      onProcessOutput?.(e.message, e.newline);
+    },
+  );
 
-    // ... unsubscribe
+  // ... unsubscribe
 };
 ```
 
@@ -995,25 +965,36 @@ Manages an xterm.js terminal instance. The terminal is initialized when the cont
 
 ```typescript
 // hooks/use-xterm.ts
-import { Terminal } from '@xterm/xterm';
+import { Terminal } from "@xterm/xterm";
 
-const useXterm = ({ containerRef }: { containerRef: React.RefObject<HTMLElement | null> }) => {
-    const terminalRef = useRef<Terminal | null>(null);
+const useXterm = ({
+  containerRef,
+}: {
+  containerRef: React.RefObject<HTMLElement | null>;
+}) => {
+  const terminalRef = useRef<Terminal | null>(null);
 
-    const initializeTerminal = useCallback((options?, addons = []) => {
-        if (!containerRef?.current) return;
-        const terminal = new Terminal(options);
-        addons.forEach(addon => terminal.loadAddon(addon));
-        terminal.open(containerRef.current);
-        terminalRef.current = terminal;
-    }, [containerRef]);
+  const initializeTerminal = useCallback(
+    (options?, addons = []) => {
+      if (!containerRef?.current) return;
+      const terminal = new Terminal(options);
+      addons.forEach((addon) => terminal.loadAddon(addon));
+      terminal.open(containerRef.current);
+      terminalRef.current = terminal;
+    },
+    [containerRef],
+  );
 
-    const disposeTerminal = useCallback(() => {
-        terminalRef.current?.dispose();
-        terminalRef.current = null;
-    }, []);
+  const disposeTerminal = useCallback(() => {
+    terminalRef.current?.dispose();
+    terminalRef.current = null;
+  }, []);
 
-    return { getTerminal: () => terminalRef.current, initializeTerminal, disposeTerminal };
+  return {
+    getTerminal: () => terminalRef.current,
+    initializeTerminal,
+    disposeTerminal,
+  };
 };
 ```
 
@@ -1021,49 +1002,69 @@ const useXterm = ({ containerRef }: { containerRef: React.RefObject<HTMLElement 
 
 ```tsx
 // components/backups/run/terminal.tsx
-const BackupRunTerminal = ({ uuid, type, startUrl }) => {
-    const outputRef = useRef<HTMLDivElement>(null);
-    const { post } = useHttp();
+import { router } from "@inertiajs/react";
+import { useEffect, useRef, useState } from "react";
 
-    const { getTerminal, initializeTerminal, disposeTerminal } = useXterm({
-        containerRef: outputRef,
-    });
+const BackupRunTerminal = ({
+  uuid,
+  type,
+  startUrl,
+}: {
+  uuid: string;
+  type: BackupType;
+  startUrl: string;
+}) => {
+  const outputRef = useRef<HTMLDivElement>(null);
+  const [startError, setStartError] = useState<string | null>(null);
 
-    const { jobStatus, jobStartedAt, jobFinishedAt, unsubscribe: jobUnsubscribe } =
-        useJob({ channel: `backups.${uuid}` });
+  const { getTerminal, initializeTerminal, disposeTerminal } = useXterm({
+    containerRef: outputRef,
+  });
 
-    const { processStatus, unsubscribe: processUnsubscribe } = useProcess({
-        channel: `backups.${uuid}`,
-        onProcessOutput: (nextOutput, newline) => {
-            const terminal = getTerminal();
-            if (!terminal) return;
-            nextOutput.split(/\n/).forEach((line, i, lines) => {
-                if (i !== lines.length - 1 || newline) {
-                    terminal.writeln(line);
-                } else {
-                    terminal.write(line);
-                }
-            });
-        },
-    });
+  const {
+    jobStatus,
+    jobStartedAt,
+    jobFinishedAt,
+    unsubscribe: jobUnsubscribe,
+  } = useJob({ channel: `backups.${uuid}` });
 
-    useEffect(() => {
-        initializeTerminal();
-        return () => {
-            jobUnsubscribe();
-            processUnsubscribe();
-            disposeTerminal();
-        };
-    }, []);
+  const { processStatus, unsubscribe: processUnsubscribe } = useProcess({
+    channel: `backups.${uuid}`,
+    onProcessOutput: (nextOutput, newline) => {
+      const terminal = getTerminal();
+      if (!terminal) return;
+      nextOutput.split(/\n/).forEach((line, i, lines) => {
+        if (i !== lines.length - 1 || newline) {
+          terminal.writeln(line);
+        } else {
+          terminal.write(line);
+        }
+      });
+    },
+  });
 
-    // POST to start the backup
-    useEffect(() => {
-        post(startUrl, {
-            onError: (errors) => setStartError(errors?.message),
-        });
-    }, [post, startUrl]);
+  useEffect(() => {
+    initializeTerminal();
+    return () => {
+      jobUnsubscribe();
+      processUnsubscribe();
+      disposeTerminal();
+    };
+  }, []);
 
-    // ... render status message, duration timer, and terminal output div
+  // POST to start the backup
+  useEffect(() => {
+    router.post(
+      startUrl,
+      {},
+      {
+        onError: (errors) =>
+          setStartError(errors?.message || "Failed to start backup."),
+      },
+    );
+  }, [startUrl]);
+
+  // ... render status message, duration timer, and terminal output div
 };
 ```
 
@@ -1077,11 +1078,11 @@ A consistent page section wrapper with optional title, description, and header a
 
 ```tsx
 interface BackupSectionContainerProps {
-    title?: string;
-    description?: string;
-    children: React.ReactNode;
-    className?: string;
-    headerActions?: React.ReactNode;
+  title?: string;
+  description?: string;
+  children: React.ReactNode;
+  className?: string;
+  headerActions?: React.ReactNode;
 }
 ```
 
@@ -1091,47 +1092,33 @@ A simple wrapper that provides consistent overflow and background styling for ta
 
 ```tsx
 const BackupTableContainer: React.FC<React.HTMLAttributes<HTMLDivElement>> = ({
-    children, className, ...props
+  children,
+  className,
+  ...props
 }) => (
-    <div className={cn('overflow-hidden bg-white dark:bg-slate-900', className)} {...props}>
-        {children}
-    </div>
+  <div
+    className={cn("overflow-hidden bg-white dark:bg-slate-900", className)}
+    {...props}
+  >
+    {children}
+  </div>
 );
 ```
 
 ---
 
-## Filter & Search Pattern
+## Adding Filtering & Pagination
 
-All list views (backups, destinations, schedules) follow the same pattern for filtering:
+The examples above pass full collections for simplicity. If you need client-side filtering, you can add it with local state:
 
 ```tsx
-// 1. Local state for filter values
-const [status, setStatus] = useState<string>(filters?.status || 'all');
-const [search, setSearch] = useState<string>(filters?.search || '');
-
-// 2. Debounced Inertia reload
-const refresh = useDebounce(({ status, query }) => {
-    router.get(
-        route('backup.backups.index', { status, query }),
-        {},
-        { preserveState: true },
-    );
-}, 1000);
-
-// 3. Handlers update local state and trigger debounced reload
-const handleStatusChange = (value: string) => {
-    setStatus(value);
-    refresh({ status: value !== 'all' ? value : undefined, query: search });
-};
-
-const handleSearchChange = (value: string) => {
-    setSearch(value);
-    refresh({ status, query: value || undefined });
-};
+const [search, setSearch] = useState("");
+const filtered = backups.filter((b) =>
+    b.file?.name?.toLowerCase().includes(search.toLowerCase())
+);
 ```
 
-This ensures the URL stays in sync with the filters, enabling browser back/forward navigation and shareable URLs.
+For server-side pagination, call `->paginate()` on the collection in the responder and handle the paginator props in your component using Inertia's built-in support.
 
 ---
 
@@ -1140,12 +1127,12 @@ This ensures the URL stays in sync with the filters, enabling browser back/forwa
 ### Backup Types
 
 ```typescript
-export type BackupType = 'full' | 'database' | 'files';
+export type BackupType = "full" | "files" | "databases";
 
 export const backupTypeLabels: Record<BackupType, string> = {
-    full: 'Full Backup',
-    database: 'Database Backup',
-    files: 'File Backup',
+  full: "Full Backup",
+  files: "File Backup",
+  databases: "Database Backup",
 };
 ```
 
@@ -1153,10 +1140,10 @@ export const backupTypeLabels: Record<BackupType, string> = {
 
 ```typescript
 export const backupStatusLabels: Record<BackupStatus, string> = {
-    successful: 'Successful',
-    failed: 'Failed',
-    file_not_found: 'File Not Found',
-    deleted: 'Deleted',
+  successful: "Successful",
+  failed: "Failed",
+  file_not_found: "File Not Found",
+  deleted: "Deleted",
 };
 ```
 
@@ -1164,31 +1151,31 @@ export const backupStatusLabels: Record<BackupStatus, string> = {
 
 ```typescript
 export const protocols = {
-    local: 'Local',
-    ftp: 'FTP',
-    sftp: 'SFTP',
+  local: "Local",
+  ftp: "FTP",
+  sftp: "SFTP",
 };
 
 export const authTypes = {
-    password: 'Password',
-    key: 'Key',
+  password: "Password",
+  key: "Key",
 };
 ```
 
 ### Schedule Types
 
 ```typescript
-export const backupTypes = {
-    only_files: 'Files Backup',
-    only_databases: 'Database Backup',
-    full: 'Full Backup',
+export const backupTypes: Record<BackupType, string> = {
+  full: "Full Backup",
+  files: "Files Backup",
+  databases: "Database Backup",
 };
 
 export const cronPresets = {
-    hourly:  { label: 'Hourly',  value: '0 * * * *' },
-    daily:   { label: 'Daily',   value: '0 0 * * *' },
-    weekly:  { label: 'Weekly',  value: '0 0 * * 0' },
-    monthly: { label: 'Monthly', value: '0 0 1 * *' },
+  hourly: { label: "Hourly", value: "0 * * * *" },
+  daily: { label: "Daily", value: "0 0 * * *" },
+  weekly: { label: "Weekly", value: "0 0 * * 0" },
+  monthly: { label: "Monthly", value: "0 0 1 * *" },
 };
 ```
 
@@ -1200,16 +1187,15 @@ Your React frontend will need these packages:
 
 ```json
 {
-    "@inertiajs/react": "^3.0",
-    "@laravel/echo-react": "^1.0",
-    "@xterm/xterm": "^5.0",
-    "cron-parser": "^4.0",
-    "date-fns": "^3.0",
-    "laravel-echo": "^1.0",
-    "pusher-js": "^8.0",
-    "zod": "^3.0",
-    "react-hook-form": "^7.0",
-    "string": "^3.0"
+  "@inertiajs/react": "^3.0",
+  "@laravel/echo-react": "^1.0",
+  "@xterm/xterm": "^5.0",
+  "cron-parser": "^4.0",
+  "date-fns": "^3.0",
+  "laravel-echo": "^1.0",
+  "pusher-js": "^8.0",
+  "zod": "^3.0",
+  "react-hook-form": "^7.0"
 }
 ```
 
@@ -1226,6 +1212,6 @@ Your React frontend will need these packages:
 1. **Implement the six responder interfaces** — each maps a View Data DTO to Inertia props
 2. **Build a single tabbed page** — all responders render the same component with `tab` + `action` props
 3. **Use discriminated unions** — the `action` prop determines which sub-component renders
-4. **Follow the filter pattern** — debounced Inertia reloads with URL-synced state
+4. **Add filtering and pagination as needed** — the examples pass full collections; add client-side filtering or `->paginate()` if desired
 5. **Real-time features** — use `useEcho` to subscribe to `backups.{uuid}` channels for job status, process status, and streaming output
 6. **xterm.js** — render backup output in a terminal emulator for a professional feel
