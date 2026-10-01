@@ -306,13 +306,50 @@ namespace SameOldNick\BackupManager\Contracts\Responders;
 
 interface CleanupSchedulesUiResponder
 {
-    public function renderCreateCleanupSchedule();
+    public function renderCreateCleanupSchedule(CreateCleanupScheduleViewData $data);
     public function renderStoreCleanupSchedule(StoreCleanupScheduleViewData $data);
     public function renderEditCleanupSchedule(EditCleanupScheduleViewData $data);
     public function renderUpdateCleanupSchedule(UpdateCleanupScheduleViewData $data);
     public function renderDestroyCleanupSchedule(DestroyCleanupScheduleViewData $data);
 }
 ```
+
+### Schedule view data
+
+The schedule responders receive the data they need to render a form, so you do not have to
+re-derive it:
+
+| View data                                                       | Fields                                                                                                                                         |
+| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CreateBackupScheduleViewData`, `CreateCleanupScheduleViewData` | `configurations` — the destinations that can be attached                                                                                       |
+| `EditBackupScheduleViewData`, `EditCleanupScheduleViewData`     | `schedule`, `configurations` — the destinations that can be offered, and `selectedDestinationIds` — the ids currently attached to the schedule |
+
+`configurations` on the edit data contains every active destination plus any attached
+destination that has since been deactivated, so a deactivated destination that is still
+attached stays visible in the picker instead of being silently detached on the next save.
+`selectedDestinationIds` is the set to pre-select; do not derive it by filtering
+`configurations` on `is_active`, because active destinations that are not attached would be
+pre-selected too.
+
+Backup schedules submit the selection as `destination_ids` on the schedule itself, while the
+cleanup schedule create and edit screens submit it as a top-level `destination_ids` field.
+
+### Attaching nothing (or keeping what is there)
+
+A schedule does not have to have any destinations. A schedule with none uses the destinations
+configured for the app (`backup.destination.disks`) when it runs, which is also what every
+schedule created before destination selection existed does. So an empty selection on the create
+screen is valid, and sending `destination_ids: []` on update is how an app clears the selection.
+
+The one distinction to get right on the edit screen is absent vs. empty:
+
+| Form sends                | Effect                                                                        |
+| ------------------------- | ----------------------------------------------------------------------------- |
+| `destination_ids: []`     | Detaches every destination, falling back to the app's configured destinations |
+| `destination_ids` omitted | Leaves the current attachments untouched                                      |
+
+Since the edit screen pre-selects `selectedDestinationIds`, a picked-at-least-one form naturally
+sends the current set back, and an untouched form should omit the key entirely.
 
 ---
 
@@ -390,7 +427,10 @@ export interface BackupSchedule extends ScheduleShared {
   filesystem_configurations?: BackupDestination[];
 }
 
-export type CleanupSchedule = ScheduleShared;
+export interface CleanupSchedule extends ScheduleShared {
+  destination_ids?: number[];
+  filesystem_configurations?: BackupDestination[];
+}
 
 // Backups page props use discriminated union on `action`:
 export type BackupBackupsPageProps =
@@ -1114,7 +1154,7 @@ The examples above pass full collections for simplicity. If you need client-side
 ```tsx
 const [search, setSearch] = useState("");
 const filtered = backups.filter((b) =>
-    b.file?.name?.toLowerCase().includes(search.toLowerCase())
+  b.file?.name?.toLowerCase().includes(search.toLowerCase()),
 );
 ```
 
