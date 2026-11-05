@@ -11,10 +11,11 @@ This guide walks you through building a React frontend for the `sameoldnick/lara
 7. [Backups Tab](#backups-tab)
 8. [Destinations Tab](#destinations-tab)
 9. [Schedules Tab](#schedules-tab)
-10. [Real-Time Features](#real-time-features)
-11. [Adding Filtering & Pagination](#adding-filtering-pagination)
-12. [Hooks](#hooks)
-13. [Shared Components](#shared-components)
+10. [Monitors Tab](#monitors-tab)
+11. [Real-Time Features](#real-time-features)
+12. [Adding Filtering & Pagination](#adding-filtering-pagination)
+13. [Hooks](#hooks)
+14. [Shared Components](#shared-components)
 
 ---
 
@@ -61,9 +62,16 @@ The package registers these routes under a configurable prefix (default: `/backu
 | `POST`   | `/destinations`                           | `backup.destinations.store`        | Store new destination             |
 | `GET`    | `/destinations/{destination}`             | `backup.destinations.show`         | Show/edit destination             |
 | `PUT`    | `/destinations/{destination}`             | `backup.destinations.update`       | Update destination                |
-| `POST`   | `/destinations/{destination}/test`        | `backup.destinations.test`         | Test destination connection       |
-| `GET`    | `/destinations/{destination}/test/{uuid}` | `backup.destinations.test.result`  | Show test result (signed)         |
 | `DELETE` | `/destinations/{destination}`             | `backup.destinations.destroy`      | Delete destination                |
+| `POST`   | `/destinations/{destination}/test/initialize` | `backup.destinations.test.initialize` | Initialize a connection test |
+| `GET`    | `/destinations/{destination}/test/{uuid}` | `backup.destinations.test.show`    | Show test result (signed)         |
+| `POST`   | `/destinations/{destination}/test/start`  | `backup.destinations.test.start`   | Start the test job (signed)       |
+| `GET`    | `/monitors`                               | `backup.monitors.index`            | List all backup monitors          |
+| `GET`    | `/monitors/create`                        | `backup.monitors.create`           | Create monitor form               |
+| `POST`   | `/monitors`                               | `backup.monitors.store`            | Store monitor                     |
+| `GET`    | `/monitors/{monitor}/edit`                | `backup.monitors.edit`             | Edit monitor form                 |
+| `PUT`    | `/monitors/{monitor}`                     | `backup.monitors.update`           | Update monitor                    |
+| `DELETE` | `/monitors/{monitor}`                     | `backup.monitors.destroy`          | Delete monitor                    |
 | `GET`    | `/schedules`                              | `backup.schedules.index`           | List all schedules                |
 | `GET`    | `/schedules/backup/create`                | `backup.schedules.backup.create`   | Create backup schedule form       |
 | `POST`   | `/schedules/backup`                       | `backup.schedules.backup.store`    | Store backup schedule             |
@@ -99,13 +107,13 @@ return [
 ];
 ```
 
-You can add additional middleware (e.g. `can:manage-backups`) by extending the `management.middleware` array.
+You can add additional middleware (e.g. `can:manage-backups`) by extending the `management.middleware` array. Each route group also reads its own `prefix`/`as` pair (`backups`, `perform`, `destinations`, `test-destinations`, `monitors`, `schedules`, `files`), so overriding a prefix changes the URL without renaming routes. See [Configuration](Configuration) for the full key list.
 
 ---
 
 ## Responder Interfaces
 
-The package defines six responder contracts. You need to implement each one:
+The package defines eight responder contracts. You need to implement each one:
 
 ### 1. `BackupsUiResponder`
 
@@ -120,7 +128,9 @@ interface BackupsUiResponder
 
 **View Data** — `BackupsListViewData`:
 
-- `$data->backups` — `LengthAwarePaginator` of backup records
+- `$data->backups` — `BackupCollection` of backup records
+
+The list route validates `status` (`all` or a `BackupStatus` value) and `query` parameters before calling the responder, so read them from the request if you want to echo the active filters back to the page.
 
 **Example Implementation:**
 
@@ -142,7 +152,7 @@ class BackupsUiResponder implements Contract
 }
 ```
 
-> **Pagination**: If you have a large number of backups, call `->paginate()` on the collection in the responder and update the front-end to use Inertia's paginator props. The examples here pass the full collection for simplicity.
+> **Pagination**: The controller passes the full collection. If you have a large number of backups, slice it with `forPage()` and wrap it in a `LengthAwarePaginator` in the responder, then handle the paginator props in the front-end. The examples here pass the full collection for simplicity.
 
 ### 2. `PerformBackupUiResponder`
 
@@ -238,9 +248,10 @@ interface BackupDestinationsUiResponder
     public function renderEditBackupDestination(EditBackupDestinationViewData $data);
     public function renderUpdateBackupDestination(UpdateBackupDestinationViewData $data);
     public function renderDestroyBackupDestination(DestroyBackupDestinationViewData $data);
-    public function renderBackupDestinationTestResult(BackupDestinationTestResultViewData $data);
 }
 ```
+
+Destination connection tests are handled by a separate contract (see 7. `BackupDestinationTestUiResponder`).
 
 Key methods:
 
@@ -272,16 +283,6 @@ public function renderEditBackupDestination(EditBackupDestinationViewData $data)
     ]);
 }
 
-public function renderBackupDestinationTestResult(BackupDestinationTestResultViewData $data)
-{
-    return Inertia::render('admin/backup-manager/index', [
-        'tab' => 'destinations',
-        'action' => 'edit',
-        'destination' => $data->configuration,
-        'enabled' => $data->configuration->isEnabled($data->backupConfig),
-        'testUuid' => $data->uuid,
-    ]);
-}
 ```
 
 ### 5. `BackupSchedulesUiResponder`
@@ -351,6 +352,119 @@ The one distinction to get right on the edit screen is absent vs. empty:
 Since the edit screen pre-selects `selectedDestinationIds`, a picked-at-least-one form naturally
 sends the current set back, and an untouched form should omit the key entirely.
 
+### 7. `BackupDestinationTestUiResponder`
+
+```php
+namespace SameOldNick\BackupManager\Contracts\Responders;
+
+interface BackupDestinationTestUiResponder
+{
+    public function renderInitializeBackupDestinationTest(InitializeBackupDestinationTestViewData $data);
+    public function renderStartBackupDestinationTest(StartBackupDestinationTestViewData $data);
+    public function renderShowBackupDestinationTest(ShowBackupDestinationTestViewData $data);
+}
+```
+
+**View data**
+
+| View data                                 | Fields                                                       |
+| ----------------------------------------- | ------------------------------------------------------------ |
+| `InitializeBackupDestinationTestViewData` | `configuration`, `uuid`, `lease`                             |
+| `StartBackupDestinationTestViewData`      | `configuration`, `uuid`, `lease`                             |
+| `ShowBackupDestinationTestViewData`       | `configuration`, `uuid`, `lease` (nullable), `backupConfig`  |
+
+```php
+public function renderInitializeBackupDestinationTest(InitializeBackupDestinationTestViewData $data)
+{
+    return redirect()->temporarySignedRoute('backup.destinations.test.show', $data->lease->expiresAt, [
+        'destination' => $data->configuration,
+        'uuid' => $data->uuid,
+    ]);
+}
+
+public function renderStartBackupDestinationTest(StartBackupDestinationTestViewData $data)
+{
+    return ['message' => 'Backup destination test started.'];
+}
+
+public function renderShowBackupDestinationTest(ShowBackupDestinationTestViewData $data)
+{
+    if (! $data->lease) {
+        return redirect()->route('backup.destinations.index')
+            ->with('error', 'The destination test channel lease was not found.');
+    }
+
+    return Inertia::render('admin/backup-manager/index', [
+        'tab' => 'destinations',
+        'action' => 'edit',
+        'destination' => $data->configuration,
+        'enabled' => $data->configuration->isEnabled($data->backupConfig),
+        'test' => [
+            'uuid' => $data->uuid,
+            'start_url' => url()->temporarySignedRoute('backup.destinations.test.start', $data->lease->expiresAt, [
+                'destination' => $data->configuration,
+            ]),
+        ],
+    ]);
+}
+```
+
+Start returns a JSON body rather than a page: the front-end POSTs the `start_url` with `uuid` in the payload, then subscribes to `test-destination.{uuid}` for progress. See [Real-Time Features](#real-time-features).
+
+### 8. `BackupMonitorsUiResponder`
+
+```php
+namespace SameOldNick\BackupManager\Contracts\Responders;
+
+interface BackupMonitorsUiResponder
+{
+    public function renderBackupMonitorsList(BackupMonitorsListViewData $data);
+    public function renderCreateBackupMonitor();
+    public function renderStoreBackupMonitor(StoreBackupMonitorViewData $data);
+    public function renderEditBackupMonitor(EditBackupMonitorViewData $data);
+    public function renderUpdateBackupMonitor(UpdateBackupMonitorViewData $data);
+    public function renderDestroyBackupMonitor(DestroyBackupMonitorViewData $data);
+}
+```
+
+**View data**
+
+| View data                                          | Fields                                                       |
+| -------------------------------------------------- | ------------------------------------------------------------ |
+| `BackupMonitorsListViewData`                       | `backupMonitors` — monitors, each with `filesystemConfigurations` |
+| `StoreBackupMonitorViewData`, `UpdateBackupMonitorViewData`, `EditBackupMonitorViewData` | `backupMonitor` |
+| `DestroyBackupMonitorViewData`                     | `id`                                                         |
+
+A monitor has `name`, `is_active` (submitted as `enabled`), `maximum_age_in_days`, `maximum_storage_in_megabytes` and attached destinations (`destination_ids`). A `null` threshold skips that health check.
+
+```php
+public function renderBackupMonitorsList(BackupMonitorsListViewData $data)
+{
+    $request = request();
+
+    return Inertia::render('admin/backup-manager/index', [
+        'tab' => 'monitors',
+        'action' => 'list',
+        'monitors' => $data->backupMonitors->load('filesystemConfigurations'),
+        'filters' => [
+            'active' => $request->has('active') ? $request->boolean('active') : null,
+            'query' => $request->query('query', ''),
+        ],
+    ]);
+}
+
+public function renderEditBackupMonitor(EditBackupMonitorViewData $data)
+{
+    return Inertia::render('admin/backup-manager/index', [
+        'tab' => 'monitors',
+        'action' => 'edit',
+        'monitor' => $data->backupMonitor->load('filesystemConfigurations'),
+    ]);
+}
+```
+
+`renderCreateBackupMonitor()` and `renderEditBackupMonitor()` receive no destination list, so inject `SameOldNick\BackupManager\Services\BackupDestinationsService` into your responder (the scaffolded stub does this) and pass `getBackupDestinations()` as the destination picker options. `store`, `update` and `destroy` normally redirect back with a flash message.
+
 ---
 
 ## TypeScript Types
@@ -360,7 +474,7 @@ Define these types to match the data your responders send:
 ```typescript
 // types.d.ts
 
-export type TabValue = "backups" | "destinations" | "schedules";
+export type TabValue = "backups" | "destinations" | "schedules" | "monitors";
 
 // ===== Backup Types =====
 
@@ -399,14 +513,28 @@ export interface Backup {
 
 export interface BackupDestination {
   id: number;
-  is_active: boolean;
   name: string;
-  type: "local" | "ftp" | "sftp";
+  slug: string;
+  disk_type: "local" | "ftp" | "sftp";
+  is_active: boolean;
   root?: string;
   host?: string;
   port?: number;
-  auth_type: "password" | "key";
+  auth_type?: "password" | "key";
   username?: string;
+}
+
+// ===== Monitor Types =====
+
+export interface BackupMonitor {
+  id: number;
+  name: string;
+  is_active: boolean;
+  maximum_age_in_days: number | null;
+  maximum_storage_in_megabytes: number | null;
+  filesystem_configurations?: BackupDestination[];
+  created_at: string;
+  updated_at: string | null;
 }
 
 // ===== Schedule Types =====
@@ -454,7 +582,21 @@ export type BackupDestinationsPageProps =
       action: "edit";
       destination: BackupDestination;
       enabled: boolean;
-      testUuid?: string;
+      test?: { uuid: string; start_url: string };
+    };
+
+// Monitors page props:
+export type BackupMonitorsPageProps =
+  | {
+      action: "list";
+      monitors: BackupMonitor[];
+      filters: { active: boolean | null; query: string };
+    }
+  | { action: "create"; destinations: BackupDestination[] }
+  | {
+      action: "edit";
+      monitor: BackupMonitor;
+      destinations: BackupDestination[];
     };
 
 // Schedules page props:
@@ -487,7 +629,8 @@ resources/js/pages/admin/backup-manager/
 ├── tabs/
 │   ├── backups.tsx                    # Backups tab dispatcher
 │   ├── destinations.tsx               # Destinations tab dispatcher
-│   └── schedules.tsx                  # Schedules tab dispatcher
+│   ├── schedules.tsx                  # Schedules tab dispatcher
+│   └── monitors.tsx                   # Monitors tab dispatcher
 ├── hooks/
 │   ├── use-job.ts                     # WebSocket job monitoring
 │   ├── use-process.ts                 # WebSocket process monitoring
@@ -530,6 +673,17 @@ resources/js/pages/admin/backup-manager/
 │   │       ├── login-fields.tsx        # Username/password fields
 │   │       ├── key-fields.tsx          # Private key/passphrase fields
 │   │       └── root-field.tsx          # Root path field
+│   ├── monitors/
+│   │   ├── list/
+│   │   │   ├── container.tsx        # Monitor list with active/query filters
+│   │   │   └── table.tsx            # Monitor table rows
+│   │   └── actions/
+│   │       ├── create/
+│   │       │   ├── container.tsx
+│   │       │   └── form.tsx
+│   │       └── edit/
+│   │           ├── container.tsx
+│   │           └── form.tsx
 │   └── schedules/
 │       ├── constants.ts               # Zod schemas, cron presets, backup types
 │       ├── list/
@@ -572,6 +726,7 @@ import { Card } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import BackupsTab from "./tabs/backups";
 import DestinationsTab from "./tabs/destinations";
+import MonitorsTab from "./tabs/monitors";
 import SchedulesTab from "./tabs/schedules";
 import type { TabValue } from "./types";
 
@@ -590,6 +745,11 @@ const tabRoutes: { value: TabValue; route: () => string; label: string }[] = [
     value: "schedules",
     route: () => route("backup.schedules.index"),
     label: "Schedules",
+  },
+  {
+    value: "monitors",
+    route: () => route("backup.monitors.index"),
+    label: "Monitors",
   },
 ];
 
@@ -629,6 +789,10 @@ const BackupManager: React.FC = () => {
                 <Bell className="h-5 w-5 ltr:mr-2 rtl:ml-2" />
                 Schedules
               </TabsTrigger>
+              <TabsTrigger value="monitors">
+                <Bell className="h-5 w-5 ltr:mr-2 rtl:ml-2" />
+                Monitors
+              </TabsTrigger>
             </TabsList>
             <TabsContent value="backups">
               <BackupsTab />
@@ -638,6 +802,9 @@ const BackupManager: React.FC = () => {
             </TabsContent>
             <TabsContent value="schedules">
               <SchedulesTab />
+            </TabsContent>
+            <TabsContent value="monitors">
+              <MonitorsTab />
             </TabsContent>
           </Tabs>
         </Card>
@@ -818,7 +985,13 @@ export const destinationBaseObject = z
 
 ### Connection Testing
 
-The edit page supports testing the destination connection. When a test is triggered, the backend broadcasts job status updates over a WebSocket channel (`test-destination.{uuid}`). A modal shows the test progress.
+The edit page supports testing the destination connection:
+
+1. `POST /destinations/{destination}/test/initialize` — the responder redirects to a signed `backup.destinations.test.show` URL
+2. The edit page renders with `test: { uuid, start_url }`, and the modal POSTs `start_url` with that `uuid` in the body
+3. The backend broadcasts job status updates over `test-destination.{uuid}`, which the modal subscribes to while it shows progress
+
+If the responder cannot find a channel lease, redirect back to the destination list with an error instead of rendering a test modal.
 
 ---
 
@@ -862,6 +1035,35 @@ Simpler than backup schedules — just:
 - **Name**
 - **Active** toggle
 - **Cron Expression**
+- **Destinations** — multi-select of the destinations the cleanup should prune
+
+---
+
+## Monitors Tab
+
+The Monitors tab lists the database-backed monitors and lets the user create, edit and delete them:
+
+| `action` | Rendered Component                              |
+| -------- | ----------------------------------------------- |
+| `list`   | Monitor list table with `active` / `query` filters |
+| `create` | Create monitor form                             |
+| `edit`   | Edit monitor form                               |
+
+### Monitor Form
+
+Fields:
+
+- **Name**
+- **Enabled** — submitted as `enabled`, stored as `is_active`
+- **Destinations** — multi-select of configured destinations (`destination_ids`)
+- **Maximum age (days)** — optional; maps to `MaximumAgeInDays`
+- **Maximum storage (MB)** — optional; maps to `MaximumStorageInMegabytes`
+
+Leave a threshold empty to skip that health check for the monitor.
+
+### Filters
+
+The list link supports `?active=1|0` and `?query=...`; the responder receives them as `filters.active` and `filters.query` (see `renderBackupMonitorsList()` above).
 
 ---
 
@@ -881,6 +1083,14 @@ The backup run and destination test features use Laravel Reverb for real-time co
    - `.process-status` — `begin` → `complete`
    - `.process-output` — streaming terminal output lines
 7. Frontend renders output in xterm.js terminal
+
+### Destination Test Flow
+
+1. User clicks "Test connection" → the modal POSTs to `backup.destinations.test.initialize`
+2. Backend opens a lease and redirects to the signed `backup.destinations.test.show` URL
+3. The edit page renders with `test: { uuid, start_url }`
+4. Frontend POSTs `start_url` with `{ uuid }` in the body
+5. Backend dispatches the test job and broadcasts on `test-destination.{uuid}` using the same `.job-status`, `.process-status` and `.process-output` events as a backup run
 
 ### Channel Events
 
@@ -1158,7 +1368,7 @@ const filtered = backups.filter((b) =>
 );
 ```
 
-For server-side pagination, call `->paginate()` on the collection in the responder and handle the paginator props in your component using Inertia's built-in support.
+For server-side pagination, build a `LengthAwarePaginator` from the collection (or from your own query) in the responder and handle the paginator props in your component using Inertia's built-in support.
 
 ---
 
@@ -1249,9 +1459,9 @@ Your React frontend will need these packages:
 
 ## Summary
 
-1. **Implement the six responder interfaces** — each maps a View Data DTO to Inertia props
+1. **Implement the eight responder interfaces** — each maps a View Data DTO to Inertia props
 2. **Build a single tabbed page** — all responders render the same component with `tab` + `action` props
 3. **Use discriminated unions** — the `action` prop determines which sub-component renders
-4. **Add filtering and pagination as needed** — the examples pass full collections; add client-side filtering or `->paginate()` if desired
-5. **Real-time features** — use `useEcho` to subscribe to `backups.{uuid}` channels for job status, process status, and streaming output
+4. **Add filtering and pagination as needed** — the examples pass full collections; add client-side filtering or build a paginator in the responder if desired
+5. **Real-time features** — use `useEcho` to subscribe to `backups.{uuid}` and `test-destination.{uuid}` for job status, process status, and streaming output
 6. **xterm.js** — render backup output in a terminal emulator for a professional feel
