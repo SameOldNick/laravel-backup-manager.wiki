@@ -28,7 +28,7 @@ Increase the queue worker timeout so that backup jobs can run to completion:
    'retry_after' => 660, // 11 minutes
    ```
 
-3. For [Spatie Backup](https://spatie.be/docs/laravel-backup) specific jobs (e.g. `BackupJob`, `CleanupJob`), confirm they are not also bounded by their own timeout setting. Spatie's cleanup job honors its `timeout` option as well.
+3. The package dispatches its own `SameOldNick\BackupManager\Jobs\BackupJob` and `CleanupJob` classes, which define no timeout or retry limit of their own — the worker's `--timeout` and the connection's `retry_after` are the only limits. Spatie's `backup.tries`/`retry_delay` and `cleanup.tries`/`retry_delay` settings only apply to Spatie's `backup:run` and `backup:clean` commands, which the scheduler does not use.
 
 ### Example: A Worker-Specific Queue
 
@@ -47,3 +47,51 @@ If you run backups on a dedicated queue, apply the longer timeout only to that q
 ```bash
 php artisan queue:work --queue=backups --timeout=3540
 ```
+
+## Schedules Never Register
+
+**Symptom**
+
+`php artisan schedule:list` does not show a backup or cleanup schedule, or the schedule never runs even though it is active in the database.
+
+**Cause**
+
+A schedule is only registered when it is active and the scheduler can resolve its cron expression and disks. One failing schedule does not stop the others: the failure is logged and `SameOldNick\BackupManager\Events\ScheduleRegistrationFailed` is dispatched with the schedule type, id, name and exception.
+
+Common causes:
+
+- The schedule is inactive (`is_active = false`), so it is never registered.
+- The cron expression is invalid and cannot be translated, throwing `InvalidCronExpressionException`.
+- The backup schedule has no usable `type`, throwing `InvalidBackupTypeException`.
+- Destinations are attached to the schedule but none of them are both active and valid, throwing `NoValidDisksException`. A schedule with no destinations attached is valid — it falls back to the app's configured `backup.destination.disks`.
+
+**Solution**
+
+1. Run `php artisan schedule:list` to confirm the other schedules register, and check the Laravel log for the failure message.
+2. Fix the offending schedule (cron expression, type, or attached destinations) in your admin UI or database.
+3. While debugging, set `BACKUP_SCHEDULER_ERROR_TTL=0` so repeated failures log immediately. By default the same schedule and exception type is only reported once every `scheduler.error_ttl` seconds (900 by default), so the log can look stale.
+4. If you need to react to failures, listen for `SameOldNick\BackupManager\Events\ScheduleRegistrationFailed` instead of parsing logs — it is throttled by the same TTL.
+
+## `even_when_paused` Has No Effect
+
+Laravel 12 has no pausable scheduler, so `evenWhenPaused()` does not exist there. The package only calls it when the scheduled event supports it: on Laravel 12 the option is ignored instead of aborting schedule registration. On Laravel 13+ it applies normally.
+
+## Backup or Cleanup Jobs Fail With `NoValidDisksException`
+
+`NoValidDisksException` is thrown when a run is given an explicitly empty disk list. The scheduler does not dispatch such a run — it skips the schedule and reports a registration failure instead — so this usually comes from calling `PerformBackupService::dispatchBackupJob()` (or a cleanup job) with `disks: []` yourself. Pass `null` to use the app's configured destinations, or a non-empty list of disk names.
+
+## A Destination Test Will Not Start
+
+The destination test endpoints return specific status codes:
+
+| Status | Meaning                                                                 |
+| ------ | ----------------------------------------------------------------------- |
+| `409`  | A test is already running for that destination and UUID                 |
+| `403`  | The channel lease belongs to another user                               |
+| `404`  | The channel lease is missing or has expired                             |
+
+Leases live in the application cache, so a queue worker on another host must share the cache store. They expire after `channel_leases.test_backup_destination.ttl` minutes (180 by default). Remember that `POST /destinations/{destination}/test/start` expects `uuid` in the request body.
+
+## Composer Cannot Resolve `laravel/framework` For Laravel 11
+
+Version `4.0.0` dropped Laravel 11 support (`illuminate/contracts: ^12.0||^13.0`). If the application is still on Laravel 11, allow the `3.x` releases of this package, or upgrade Laravel first.
