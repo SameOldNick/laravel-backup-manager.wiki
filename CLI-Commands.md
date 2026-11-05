@@ -1,3 +1,5 @@
+The package registers one Artisan command. Run these from an application that requires `sameoldnick/laravel-backup-manager` on PHP 8.4+ and Laravel 12 or 13.
+
 ## `backup-manager:install`
 
 Scaffolds stack-specific responder classes and a service provider into the host application so each app owns its UI implementation.
@@ -10,7 +12,7 @@ php artisan backup-manager:install --stack=inertia
 
 | Option                | Description                                                                                                                              |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `--stack=`            | **Required.** Responder stack preset: `inertia` or `custom`. If not provided, you will be prompted interactively.                        |
+| `--stack=`            | Responder stack preset: `inertia` or `custom`. If omitted you are prompted interactively; in `--no-interaction` runs the first stack (`inertia`) is used. |
 | `--path=`             | Destination directory for generated classes. Defaults to `app/BackupManager`. Accepts paths relative to `base_path()` or absolute paths. |
 | `--app-namespace=`    | Root namespace for generated classes. Defaults to the application's namespace (e.g. `App\`).                                             |
 | `--force`             | Overwrite existing files without prompting.                                                                                              |
@@ -25,18 +27,22 @@ The command copies stub files from the package's `resources/stubs/` directory in
 
 Generates Inertia.js responder classes that return page-level props:
 
-| File                                           | Purpose                                                   |
-| ---------------------------------------------- | --------------------------------------------------------- |
-| `Responders/BackupDestinationsUiResponder.php` | List, create, edit, test, and delete storage destinations |
-| `Responders/BackupSchedulesUiResponder.php`    | Manage backup schedules                                   |
-| `Responders/BackupsUiResponder.php`            | List and download backups                                 |
-| `Responders/PerformBackupUiResponder.php`      | Initialize and monitor backup runs                        |
-| `Responders/CleanupSchedulesUiResponder.php`   | Manage cleanup schedules                                  |
-| `Responders/SchedulesUiResponder.php`          | View all schedules                                        |
+| File                                                | Purpose                                                   |
+| --------------------------------------------------- | --------------------------------------------------------- |
+| `Responders/BackupDestinationsUiResponder.php`      | List, create, edit, and delete storage destinations       |
+| `Responders/BackupDestinationTestUiResponder.php`   | Initialize, start, and show destination connection tests  |
+| `Responders/BackupMonitorsUiResponder.php`          | Manage backup monitors                                    |
+| `Responders/BackupSchedulesUiResponder.php`         | Manage backup schedules                                   |
+| `Responders/BackupsUiResponder.php`                 | List and download backups                                 |
+| `Responders/PerformBackupUiResponder.php`           | Initialize and monitor backup runs                        |
+| `Responders/CleanupSchedulesUiResponder.php`        | Manage cleanup schedules                                  |
+| `Responders/SchedulesUiResponder.php`               | View all schedules                                        |
+
+The Inertia responders are working examples: they render Inertia pages with the props a React frontend needs. The destination test responder owns `backup.destinations.test.*`, which is separate from destination CRUD.
 
 #### Custom Stack (`--stack=custom`)
 
-Generates stub responder classes with empty method bodies for you to implement.
+Generates the same eight responder classes with empty method bodies for you to implement.
 
 #### Service Provider
 
